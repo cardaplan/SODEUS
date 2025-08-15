@@ -1592,29 +1592,22 @@ html, body {
             <!-- Horarios Screen -->
             <div class="screen" id="horariosScreen">
                 <div class="section-header">
+                    <div class="section-title">Horários</div>
                     <div>
-                        <h2 class="section-title">Horários</h2>
-                        <div class="section-subtitle">Configure horários de funcionamento</div>
+                        <button class="btn btn-primary" onclick="showAddHorarioForm()">
+                            <span>➕</span>
+                            Adicionar
+                        </button>
                     </div>
-                    <button class="btn btn-primary" onclick="showAddHorarioForm()">
-                        <span>➕</span>
-                        Adicionar
-                    </button>
                 </div>
-
                 <div class="filter-bar">
                     <input type="text" class="filter-input" placeholder="Filtrar horários..." id="horariosFilter">
                     <div class="filter-count" id="horariosCount">0 horários</div>
                 </div>
-
                 <div class="text">
                     <div class="section-title">⚠️ Não edite ou exclua 'Dia da Semana'</div>
                 </div>
-
-                <div class="items-list" id="horariosList">
-                    <!-- Horarios will be populated here -->
-                </div>
-
+                <div class="items-list" id="horariosList"></div>
                 <div class="empty-state hidden" id="horariosEmpty">
                     <div class="empty-icon">🕐</div>
                     <div class="empty-title">Nenhum horário encontrado</div>
@@ -1626,8 +1619,22 @@ html, body {
                 </div>
             </div>
 
-
-
+            <div class="screen" id="pedidosScreen">
+                <div class="section-header">
+                    <div class="section-title">Pedidos 🔔</div>
+                </div>
+                <div class="search-container" style="margin: 12px 0;">
+                    <input type="text" class="search-input" placeholder="Buscar por ID do pedido..." id="pedidosSearch">
+                    <span class="search-icon">🔎</span>
+                    <button class="search-clear" id="pedidosSearchClear" onclick="clearPedidosSearch()">✕</button>
+                </div>
+                <div class="items-list" id="pedidosList"></div>
+                <div class="empty-state hidden" id="pedidosEmpty">
+                    <div class="empty-icon">🧾</div>
+                    <div class="empty-title">Nenhum pedido</div>
+                    <div class="empty-subtitle">Os pedidos aparecerão aqui quando forem enviados pelo cardápio</div>
+                </div>
+            </div>
 
             <!-- Dynamic Form Container -->
             <div id="formContainer"></div>
@@ -1663,6 +1670,10 @@ html, body {
                 <div class="nav-item" onclick="showScreen('horariosScreen')">
                     <div class="nav-icon">🕐</div>
                     <div class="nav-label">Horários</div>
+                </div>
+                <div class="nav-item" onclick="showScreen('pedidosScreen')">
+                    <div class="nav-icon">🔔</div>
+                    <div class="nav-label">Pedidos</div>
                 </div>
 
             </div>
@@ -1821,6 +1832,7 @@ function loadInitialData() {
                 'configScreen': 4,
                 'bairrosScreen': 5,
                 'horariosScreen': 6,
+                'pedidosScreen': 7,
 
             };
             
@@ -1838,6 +1850,7 @@ function loadInitialData() {
             populateConfig();
             populateBairros();
             populateHorarios();
+            populatePedidos();
         }
 
         // Populate items screen
@@ -3163,7 +3176,10 @@ function setupFilters() {
 
         function closeModal(event) {
             if (event && event.target !== event.currentTarget) return;
-            document.getElementById('modalOverlay').classList.remove('active');
+            const overlay = document.getElementById('modalOverlay');
+            overlay.classList.remove('active');
+            const modal = document.getElementById('modal');
+            if (modal) modal.innerHTML = '';
         }
 
         // Analytics functions
@@ -3249,6 +3265,141 @@ function setupFilters() {
         })
         .verificarCliente(email);
 }
+
+        // Pedidos 🔔
+        function populatePedidos() {
+            const container = document.getElementById('pedidosList');
+            const empty = document.getElementById('pedidosEmpty');
+            const searchInput = document.getElementById('pedidosSearch');
+            const clearBtn = document.getElementById('pedidosSearchClear');
+
+            const data = (currentData['Pedidos'] || []);
+            if (!data || data.length <= 1) {
+                container.innerHTML = '';
+                empty.classList.remove('hidden');
+                return;
+            }
+            empty.classList.add('hidden');
+            const headers = data[0];
+            const rows = data.slice(1);
+
+            function render(list) {
+                container.innerHTML = list.map((row, idx) => {
+                    const rowObj = {};
+                    headers.forEach((h, i) => rowObj[h] = row[i]);
+                    const status = rowObj.status || 'Pedido criado';
+                    const addressText = rowObj.address || '';
+                    return `
+                        <div class="item-card" onclick="openPedidoDetail('${rowObj.order_id || ''}')">
+                            <div class="item-header">
+                                <div class="item-info">
+                                    <div class="item-title">${rowObj.customer_name || 'Cliente'}</div>
+                                    <div class="item-subtitle">ID: ${rowObj.order_id || ''}</div>
+                                </div>
+                                <div class="item-meta">
+                                    <div class="item-badge">${status}</div>
+                                </div>
+                            </div>
+                            <div class="item-body">
+                                <div class="item-description">${addressText}</div>
+                                <div class="item-description">${formatDateTime_(rowObj.created_at)}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            function filterAndRender() {
+                const q = (searchInput.value || '').trim().toLowerCase();
+                if (q) {
+                    clearBtn.style.display = 'block';
+                } else {
+                    clearBtn.style.display = 'none';
+                }
+                const filtered = rows.filter(r => (String(r[0] || '').toLowerCase().includes(q)));
+                render(filtered);
+            }
+
+            searchInput.oninput = filterAndRender;
+            filterAndRender();
+        }
+
+        function clearPedidosSearch() {
+            const searchInput = document.getElementById('pedidosSearch');
+            if (searchInput) searchInput.value = '';
+            populatePedidos();
+        }
+
+        function formatDateTime_(value) {
+            try {
+                if (!value) return '';
+                const d = (typeof value === 'string' || typeof value === 'number') ? new Date(value) : value;
+                return d.toLocaleString('pt-BR');
+            } catch (e) { return ''; }
+        }
+
+        function openPedidoDetail(orderId) {
+            if (!orderId) return;
+            google.script.run.withSuccessHandler(pedido => {
+                if (!pedido) { showToast('Pedido não encontrado', 'error'); return; }
+                const statuses = ['Pedido criado','Pedido confirmado','Em preparação','Saiu para entrega','Entregue'];
+                const current = pedido.status || 'Pedido criado';
+                const modal = document.getElementById('modal');
+                const statusHtml = statuses.map(s => {
+                    const active = s === current;
+                    return `
+                        <div class="item-row" style="cursor:pointer;" data-status="${s}">
+                            <div>${s}</div>
+                            <div>${active ? '●' : ''}</div>
+                        </div>
+                    `;
+                }).join('');
+                modal.innerHTML = `
+                    <div class="modal-header">
+                        <div class="modal-title">Pedido ${pedido.order_id}</div>
+                        <button class="btn btn-secondary" onclick="closeModal()">Fechar</button>
+                    </div>
+                    <div class="modal-body">
+                        <div><strong>Cliente:</strong> ${pedido.customer_name || ''}</div>
+                        <div><strong>Endereço:</strong> ${pedido.address || ''}</div>
+                        <div><strong>Data/Hora:</strong> ${formatDateTime_(pedido.created_at)}</div>
+                        <div><strong>Status atual:</strong> ${current}</div>
+                        <hr/>
+                        <div><strong>Atualizar status:</strong></div>
+                        <div id="statusList">${statusHtml}</div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-primary" id="saveStatusBtn">Salvar</button>
+                    </div>
+                `;
+                document.getElementById('modalOverlay').classList.add('active');
+
+                const statusList = modal.querySelectorAll('#statusList .item-row');
+                let selected = current;
+                statusList.forEach(el => {
+                    el.addEventListener('click', () => {
+                        statusList.forEach(x => x.style.background = '');
+                        el.style.background = '#eef6ff';
+                        selected = el.getAttribute('data-status');
+                    });
+                });
+                document.getElementById('saveStatusBtn').onclick = () => {
+                    google.script.run.withSuccessHandler(() => {
+                        showToast('Status atualizado', 'success');
+                        closeModal();
+                        // Recarregar dados de Pedidos
+                        google.script.run.withSuccessHandler(data => {
+                            currentData['Pedidos'] = data;
+                            populatePedidos();
+                        }).getSheetData('Pedidos');
+                    }).withFailureHandler(err => {
+                        showToast('Erro ao salvar: ' + err.message, 'error');
+                    }).updatePedidoStatus(orderId, selected);
+                };
+            }).withFailureHandler(err => {
+                showToast('Erro ao abrir pedido: ' + err.message, 'error');
+            }).getPedidoById(orderId);
+        }
 
     </script>
 </body>
