@@ -92,6 +92,21 @@ const SHEET_CONFIG = {
       { name: 'user_agent', type: 'text', required: false },
       { name: 'ip_address', type: 'text', required: false }
     ]
+  },
+  'Pedidos': {
+    displayName: 'Pedidos',
+    icon: '🔔',
+    fields: [
+      { name: 'order_id', type: 'text', required: true },
+      { name: 'customer_name', type: 'text', required: true },
+      { name: 'address', type: 'text', required: false },
+      { name: 'created_at', type: 'datetime', required: true },
+      { name: 'status', type: 'select', required: true, options: ['Pedido criado', 'Pedido confirmado', 'Em preparação', 'Saiu para entrega', 'Entregue'] },
+      { name: 'whatsapp_customer', type: 'text', required: false },
+      { name: 'delivery_type', type: 'text', required: false },
+      { name: 'total', type: 'currency', required: false },
+      { name: 'items_json', type: 'text', required: false }
+    ]
   }
 };
 
@@ -105,9 +120,33 @@ const cache = {
 /**
  * Função principal para servir a aplicação web
  */
-function doGet() {
+function doGet(e) {
   try {
     Logger.log('[doGet] Iniciando aplicação web');
+    e = e || { parameter: {} };
+
+    // API minimalista: criação de pedido via GET (usado pelo cardápio digital)
+    if (e.parameter && (e.parameter.api === 'create_order' || e.parameter.data || e.parameter.order_id)) {
+      try {
+        const result = createOrderFromRequest_(e.parameter);
+        return ContentService.createTextOutput(JSON.stringify({ ok: true, order_id: result.order_id }))
+          .setMimeType(ContentService.MimeType.JSON);
+      } catch (apiErr) {
+        Logger.log('[doGet][api] ERRO: ' + apiErr.message);
+        return ContentService.createTextOutput(JSON.stringify({ ok: false, error: apiErr.message }))
+          .setMimeType(ContentService.MimeType.JSON);
+      }
+    }
+
+    // Página de rastreio pública
+    if (e.parameter && e.parameter.view === 'track') {
+      const orderId = (e.parameter.id || '').toString();
+      const t = HtmlService.createTemplateFromFile('Rastreio');
+      t.orderId = orderId;
+      return t.evaluate()
+        .setTitle('Rastreio do Pedido')
+        .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+    }
     
     const htmlOutput = HtmlService.createHtmlOutputFromFile("Index")
       .setTitle("Cardaplan - Gestão Inteligente")
@@ -1103,6 +1142,139 @@ function gerarRelatorioPDF(dadosRelatorio) {
     Logger.log(`[gerarRelatorioPDF] ERRO: ${error.message}`);
     throw new Error(`Erro ao gerar PDF: ${error.message}`);
   }
+}
+
+/**
+ * Garante a existência da aba Pedidos com cabeçalho correto
+ */
+function ensurePedidosSheet_() {
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  let sheet = spreadsheet.getSheetByName('Pedidos');
+  if (!sheet) {
+    sheet = spreadsheet.insertSheet('Pedidos');
+    const headers = SHEET_CONFIG['Pedidos'].fields.map(f => f.name);
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else {
+    const headers = SHEET_CONFIG['Pedidos'].fields.map(f => f.name);
+    const current = sheet.getRange(1, 1, 1, headers.length).getValues()[0];
+    // Se cabeçalho diferente, atualiza apenas células vazias
+    headers.forEach((h, idx) => {
+      if (!current[idx]) sheet.getRange(1, idx + 1).setValue(h);
+    });
+  }
+}
+
+/**
+ * Cria pedido a partir dos parâmetros recebidos (GET do cardápio)
+ */
+function createOrderFromRequest_(params) {
+  ensurePedidosSheet_();
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const sheet = spreadsheet.getSheetByName('Pedidos');
+
+  // Parse do payload (quando enviado em params.data)
+  let payload = {};
+  if (params.data) {
+    try {
+      payload = JSON.parse(params.data);
+    } catch (e) {
+      throw new Error('JSON inválido em data');
+    }
+  }
+
+  const orderId = (params.order_id || payload.order_id || '').toString() || ('P' + new Date().getTime());
+  const customerName = params.customer_name || payload.customer_name || (payload.customer && payload.customer.name) || '';
+  const deliveryType = (params.delivery_type || (payload.customer && payload.customer.delivery_type) || '').toString();
+  const whatsappCustomer = params.whatsapp_customer || payload.whatsapp_customer || '';
+  const total = params.total || (payload.totals && payload.totals.total_final_numeric) || payload.total || '';
+  const itemsJson = JSON.stringify(payload.items || []);
+  const status = 'Pedido criado';
+
+  // Construir endereço legível
+  let address = params.address || '';
+  if (!address && payload.customer && payload.customer.address) {
+    const a = payload.customer.address;
+    if (a && (a.street || a.neighborhood || a.city)) {
+      address = [
+        a.street && a.number ? (a.street + ', ' + a.number) : (a.street || ''),
+        a.complement || '',
+        a.neighborhood || '',
+        a.city && a.state ? (a.city + ' - ' + a.state) : (a.city || ''),
+        a.cep ? ('CEP: ' + a.cep) : ''
+      ].filter(Boolean).join(' | ');
+    }
+  }
+
+  const row = [
+    orderId,
+    customerName,
+    address,
+    new Date(),
+    status,
+    whatsappCustomer,
+    deliveryType,
+    total,
+    itemsJson
+  ];
+
+  sheet.appendRow(row);
+  // Limpa cache para refletir na UI
+  delete cache.data['Pedidos'];
+  delete cache.timestamp['Pedidos'];
+
+  return { order_id: orderId };
+}
+
+/**
+ * Atualiza status do pedido por ID
+ */
+function updatePedidoStatus(orderId, newStatus) {
+  ensurePedidosSheet_();
+  const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const sheet = spreadsheet.getSheetByName('Pedidos');
+  const values = sheet.getDataRange().getValues();
+  if (values.length < 2) throw new Error('Nenhum pedido encontrado');
+
+  const headers = values[0];
+  const idIdx = headers.indexOf('order_id');
+  const statusIdx = headers.indexOf('status');
+  if (idIdx === -1 || statusIdx === -1) throw new Error('Cabeçalho da aba Pedidos inválido');
+
+  for (let i = 1; i < values.length; i++) {
+    if ((values[i][idIdx] || '').toString() === orderId.toString()) {
+      sheet.getRange(i + 1, statusIdx + 1).setValue(newStatus);
+      // invalidar cache
+      delete cache.data['Pedidos'];
+      delete cache.timestamp['Pedidos'];
+      return true;
+    }
+  }
+  throw new Error('Pedido não encontrado: ' + orderId);
+}
+
+/**
+ * Retorna um pedido por ID (para página de rastreio)
+ */
+function getPedidoById(orderId) {
+  ensurePedidosSheet_();
+  const data = getSheetData('Pedidos');
+  if (!data || data.length < 2) return null;
+  const headers = data[0];
+  const rows = data.slice(1);
+  const idIdx = headers.indexOf('order_id');
+  const obj = rows.find(r => (r[idIdx] || '').toString() === orderId.toString());
+  if (!obj) return null;
+  const result = {};
+  headers.forEach((h, idx) => result[h] = obj[idx]);
+  return result;
+}
+
+/**
+ * Lista pedidos (utilitário opcional)
+ */
+function listPedidos() {
+  ensurePedidosSheet_();
+  return getSheetData('Pedidos');
 }
 
 // Funções auxiliares para o Google Apps Script
